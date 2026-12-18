@@ -1,5 +1,5 @@
 // Caches the game so it keeps working with no internet connection.
-const CACHE = 'stardust-v2';
+const CACHE = 'stardust-v3';
 const FILES = ['./', 'index.html', 'manifest.webmanifest', 'icon.svg'];
 
 self.addEventListener('install', e => {
