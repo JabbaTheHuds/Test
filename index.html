@@ -21,7 +21,7 @@
   }
   * { box-sizing: border-box; }
   /* Stop phones from zooming when you tap fast */
-  html, body, button { touch-action: manipulation; -webkit-text-size-adjust: 100%; }
+  html, body, button { touch-action: manipulation; -webkit-text-size-adjust: 100%; -webkit-touch-callout: none; }
   #star, #comet { touch-action: none; }
   body {
     margin: 0;
@@ -438,7 +438,14 @@ $('star').addEventListener('pointerdown', e => {
 });
 
 // Block double-tap and pinch zoom on phones (iOS Safari ignores user-scalable=no)
-$('star').addEventListener('touchend', e => e.preventDefault(), { passive: false });
+// Cancelling the touch as it starts stops Safari from ever treating it as a zoom gesture.
+// The click still counts because the game listens for pointerdown.
+for (const el of [$('star'), $('starWrap'), $('comet')]) {
+  el.addEventListener('touchstart', e => e.preventDefault(), { passive: false });
+  el.addEventListener('touchend', e => e.preventDefault(), { passive: false });
+}
+document.addEventListener('touchstart', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive: false });
+document.addEventListener('touchmove', e => { if (e.scale !== undefined && e.scale !== 1) e.preventDefault(); }, { passive: false });
 document.addEventListener('dblclick', e => e.preventDefault(), { passive: false });
 for (const ev of ['gesturestart', 'gesturechange']) {
   document.addEventListener(ev, e => e.preventDefault(), { passive: false });
@@ -669,7 +676,14 @@ window.addEventListener('beforeunload', () => save(true));
 
 // Installable app with offline support when served from a website
 if ('serviceWorker' in navigator && location.protocol === 'https:') {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  // When an update is installed, reload once so the new version is used right away
+  const hadController = !!navigator.serviceWorker.controller;
+  let reloaded = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (hadController && !reloaded) { reloaded = true; save(true); location.reload(); }
+  });
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' })
+    .then(reg => reg.update()).catch(() => {});
 }
 
 // ---------- Main loop ----------
