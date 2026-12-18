@@ -623,15 +623,31 @@ $('resetBtn').onclick = () => {
     render();
   }
 };
-$('dlBtn').onclick = () => {
+// Download a copy of the game. Inside the Claude artifact viewer this goes through
+// the viewer's download permission; as a plain web page or file it uses a normal link.
+let downloads = null;
+if (window.claude?.use) {
+  $('dlBtn').style.display = 'none';
+  window.claude.use('downloads').then(d => {
+    downloads = d;
+    if (d) $('dlBtn').style.display = '';
+  }).catch(() => {});
+}
+$('dlBtn').onclick = async () => {
   save(true);
+  const done = () => toast('⬇ Open the downloaded file in your browser to play offline');
+  if (downloads) {
+    try { await downloads.save({ filename: 'stardust-clicker.html', data: PAGE_SOURCE }); done(); }
+    catch (e) { if (e?.code !== 'declined') toast("Couldn't download here — try opening the game in a browser"); }
+    return;
+  }
   const a = document.createElement('a');
   a.href = URL.createObjectURL(new Blob([PAGE_SOURCE], { type: 'text/html' }));
   a.download = 'stardust-clicker.html';
   document.body.appendChild(a);
   a.click();
   a.remove();
-  toast('⬇ Open the downloaded file in your browser to play offline');
+  done();
 };
 window.addEventListener('beforeunload', () => save(true));
 
