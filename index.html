@@ -4,6 +4,10 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Stardust Clicker</title>
+<meta name="theme-color" content="#0d0f1e">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icon.svg">
 <style>
   :root {
     --bg: #0d0f1e;
@@ -93,7 +97,15 @@
   .item .desc { color: var(--muted); font-size: .8rem; }
   .item .cost { color: var(--accent); font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
   .item .owned { font-size: 1.3rem; font-weight: 800; color: var(--muted); min-width: 32px; text-align: right; }
-  .item.bought { display: none; }
+  .sub { color: var(--muted); font-weight: 400; font-size: .9rem; }
+  .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .mini {
+    margin-left: auto; background: var(--panel-2); color: var(--text); border: 1px solid var(--accent-2);
+    border-radius: 8px; padding: 4px 10px; font: inherit; font-size: .8rem; cursor: pointer;
+  }
+  .mini:disabled { opacity: .4; cursor: not-allowed; }
+  .empty { color: var(--muted); font-size: .9rem; padding: 4px 2px; }
+  .controls { flex-wrap: wrap; }
 
   .achievements { display: flex; flex-wrap: wrap; gap: 6px; }
   .ach {
@@ -148,12 +160,14 @@
     <div class="controls">
       <button id="saveBtn">Save</button>
       <button id="resetBtn">Reset</button>
+      <button id="dlBtn" title="Save the game as a file you can open without internet">⬇ Download for offline</button>
     </div>
   </section>
 
   <section>
     <div class="panel">
-      <h2>Upgrades</h2>
+      <h2 class="row">Upgrades <span id="upCount" class="sub"></span>
+        <button id="buyAllBtn" class="mini">Buy all affordable</button></h2>
       <div id="upgrades"></div>
     </div>
     <div class="panel">
@@ -161,7 +175,7 @@
       <div id="generators"></div>
     </div>
     <div class="panel">
-      <h2>Achievements <span id="achCount" style="color:var(--muted);font-weight:400"></span></h2>
+      <h2>Achievements <span id="achCount" class="sub"></span></h2>
       <div class="achievements" id="achievements"></div>
     </div>
   </section>
@@ -171,93 +185,248 @@
 <div id="comet" title="Catch the comet!">☄️</div>
 
 <script>
+// Snapshot of this page's own source, taken before the script changes the DOM,
+// so the "Download for offline" button can save a working copy of the game.
+const PAGE_SOURCE = (() => {
+  const root = document.documentElement.cloneNode(true);
+  root.querySelectorAll('script[src]').forEach(el => el.remove());
+  return '<!doctype html>\n' + root.outerHTML;
+})();
+
 const SAVE_KEY = 'stardust-clicker-v1';
 
 const GENERATORS = [
-  { id: 'probe',     name: 'Space Probe',      icon: '🛰️', base: 15,      rate: 0.1 },
-  { id: 'telescope', name: 'Telescope',        icon: '🔭', base: 100,     rate: 1 },
-  { id: 'rocket',    name: 'Dust Rocket',      icon: '🚀', base: 1100,    rate: 8 },
-  { id: 'station',   name: 'Orbital Station',  icon: '🛸', base: 12000,   rate: 47 },
-  { id: 'nebula',    name: 'Nebula Farm',      icon: '🌌', base: 130000,  rate: 260 },
-  { id: 'blackhole', name: 'Black Hole Mill',  icon: '🕳️', base: 1.4e6,   rate: 1400 },
-  { id: 'galaxy',    name: 'Galaxy Engine',    icon: '🌀', base: 2e7,     rate: 7800 },
+  { id: 'probe',      name: 'Space Probe',      icon: '🛰️', base: 15,     rate: 0.1 },
+  { id: 'telescope',  name: 'Telescope',        icon: '🔭', base: 100,    rate: 1 },
+  { id: 'rocket',     name: 'Dust Rocket',      icon: '🚀', base: 1100,   rate: 8 },
+  { id: 'station',    name: 'Orbital Station',  icon: '🛸', base: 12000,  rate: 47 },
+  { id: 'nebula',     name: 'Nebula Farm',      icon: '🌌', base: 130000, rate: 260 },
+  { id: 'blackhole',  name: 'Black Hole Mill',  icon: '🕳️', base: 1.4e6,  rate: 1400 },
+  { id: 'galaxy',     name: 'Galaxy Engine',    icon: '🌀', base: 2e7,    rate: 7800 },
+  { id: 'quasar',     name: 'Quasar Forge',     icon: '🔆', base: 3.3e8,  rate: 44000 },
+  { id: 'multiverse', name: 'Multiverse Loom',  icon: '🪐', base: 5.1e9,  rate: 260000 },
+  { id: 'bigbang',    name: 'Big Bang Press',   icon: '🎆', base: 7.5e10, rate: 1.6e6, plural: 'Big Bang Presses' },
 ];
+for (const g of GENERATORS) g.plural ??= g.name + 's';
+const G = Object.fromEntries(GENERATORS.map(g => [g.id, g]));
+const ownedSum = s => Object.values(s.owned).reduce((a, b) => a + b, 0);
 
+// ---------- Upgrades ----------
 const UPGRADES = [
-  { id: 'glove1',  name: 'Cosmic Gloves',      icon: '🧤', cost: 50,     desc: '+1 per click',              apply: s => s.clickAdd += 1 },
-  { id: 'glove2',  name: 'Gravity Gauntlets',  icon: '🦾', cost: 500,    desc: 'Double click power',        apply: s => s.clickMult *= 2 },
-  { id: 'crit1',   name: 'Lucky Comet Tail',   icon: '🍀', cost: 1000,   desc: '+10% chance of 10× clicks',    apply: s => s.crit += 0.10 },
-  { id: 'probeX',  name: 'Probe Swarm',        icon: '🛰️', cost: 1500,   desc: 'Probes 3× faster',          apply: s => s.genMult.probe *= 3, req: s => s.owned.probe >= 10 },
-  { id: 'scopeX',  name: 'Adaptive Optics',    icon: '🔭', cost: 8000,   desc: 'Telescopes 3× faster',      apply: s => s.genMult.telescope *= 3, req: s => s.owned.telescope >= 10 },
-  { id: 'glove3',  name: 'Pulsar Fingers',     icon: '⚡', cost: 20000,  desc: 'Clicks gain 2% of /sec',    apply: s => s.clickPct += 0.02 },
-  { id: 'rocketX', name: 'Ion Thrusters',      icon: '🚀', cost: 60000,  desc: 'Rockets 3× faster',         apply: s => s.genMult.rocket *= 3, req: s => s.owned.rocket >= 10 },
-  { id: 'crit2',   name: 'Supernova Strike',   icon: '💥', cost: 100000, desc: '+10% crit chance',          apply: s => s.crit += 0.10 },
-  { id: 'all1',    name: 'Dark Matter Lattice',icon: '🔮', cost: 500000, desc: 'All generators +50%',       apply: s => s.globalMult *= 1.5 },
-  { id: 'stationX',name: 'Ring Habitats',      icon: '🛸', cost: 6e5,    desc: 'Stations 3× faster',        apply: s => s.genMult.station *= 3, req: s => s.owned.station >= 10 },
-  { id: 'glove4',  name: 'Quasar Touch',       icon: '🌟', cost: 2e6,    desc: 'Clicks gain +5% of /sec',   apply: s => s.clickPct += 0.05 },
-  { id: 'all2',    name: 'Cosmic Harmony',     icon: '🎼', cost: 2e7,    desc: 'All generators 2×',         apply: s => s.globalMult *= 2 },
+  // Original upgrades (ids kept so old saves still work)
+  { id: 'glove1',  name: 'Cosmic Gloves',       icon: '🧤', cost: 50,    desc: '+1 per click',               apply: m => m.clickAdd += 1 },
+  { id: 'glove2',  name: 'Gravity Gauntlets',   icon: '🦾', cost: 500,   desc: 'Click power ×2',             apply: m => m.clickMult *= 2 },
+  { id: 'crit1',   name: 'Lucky Comet Tail',    icon: '🍀', cost: 1000,  desc: '+10% crit chance',           apply: m => m.crit += 0.10 },
+  { id: 'probeX',  name: 'Probe Swarm',         icon: '🛰️', cost: 1500,  desc: 'Probes ×3',                  apply: m => m.genMult.probe *= 3,     req: s => s.owned.probe >= 10 },
+  { id: 'scopeX',  name: 'Adaptive Optics',     icon: '🔭', cost: 8000,  desc: 'Telescopes ×3',              apply: m => m.genMult.telescope *= 3, req: s => s.owned.telescope >= 10 },
+  { id: 'glove3',  name: 'Pulsar Fingers',      icon: '⚡', cost: 20000, desc: 'Clicks gain +2% of /sec',    apply: m => m.clickPct += 0.02 },
+  { id: 'rocketX', name: 'Ion Thrusters',       icon: '🚀', cost: 60000, desc: 'Rockets ×3',                 apply: m => m.genMult.rocket *= 3,    req: s => s.owned.rocket >= 10 },
+  { id: 'crit2',   name: 'Supernova Strike',    icon: '💥', cost: 1e5,   desc: '+10% crit chance',           apply: m => m.crit += 0.10 },
+  { id: 'all1',    name: 'Dark Matter Lattice', icon: '🔮', cost: 5e5,   desc: 'All generators +50%',        apply: m => m.globalMult *= 1.5 },
+  { id: 'stationX',name: 'Ring Habitats',       icon: '🛸', cost: 6e5,   desc: 'Stations ×3',                apply: m => m.genMult.station *= 3,   req: s => s.owned.station >= 10 },
+  { id: 'glove4',  name: 'Quasar Touch',        icon: '🌟', cost: 2e6,   desc: 'Clicks gain +5% of /sec',    apply: m => m.clickPct += 0.05 },
+  { id: 'all2',    name: 'Cosmic Harmony',      icon: '🎼', cost: 2e7,   desc: 'All generators ×2',          apply: m => m.globalMult *= 2 },
 ];
+const add = (...list) => UPGRADES.push(...list);
 
+// Generator tiers: 8 per generator, each doubles that generator
+const TIERS = [
+  { at: 1,   cost: 10,   word: 'Polished' },
+  { at: 5,   cost: 50,   word: 'Reinforced' },
+  { at: 25,  cost: 500,  word: 'Quantum' },
+  { at: 50,  cost: 5e4,  word: 'Plasma' },
+  { at: 100, cost: 5e6,  word: 'Stellar' },
+  { at: 150, cost: 5e8,  word: 'Hyperspace' },
+  { at: 200, cost: 5e10, word: 'Cosmic' },
+  { at: 250, cost: 5e12, word: 'Eternal' },
+];
+for (const g of GENERATORS) {
+  TIERS.forEach((t, i) => add({
+    id: `${g.id}T${i}`, name: `${t.word} ${g.plural}`, icon: g.icon, cost: g.base * t.cost,
+    desc: `${g.plural} ×2 (needs ${t.at} owned)`,
+    apply: m => m.genMult[g.id] *= 2, req: s => s.owned[g.id] >= t.at,
+  }));
+}
+
+// Click power
+[
+  ['Meteor Mitts', '☄️', 5e3, 50], ['Photon Palms', '💡', 2e5, 250], ['Starfire Knuckles', '🔥', 1e7, 500],
+  ['Event Horizon Grip', '🕳️', 5e8, 1000], ['Big Crunch Fist', '👊', 5e10, 2500], ['Infinity Tap', '♾️', 5e12, 5000],
+  ['Celestial Drumroll', '🥁', 5e14, 10000],
+].forEach(([name, icon, cost, clicks], i) => add({
+  id: `click${i}`, name, icon, cost, desc: `Click power ×2 (needs ${clicks} clicks)`,
+  apply: m => m.clickMult *= 2, req: s => s.clicks >= clicks,
+}));
+[
+  ['Resonant Tap', '🎯', 1e6], ['Gravity Slingshot', '🪃', 1e8], ['Solar Flare Swipe', '🌞', 1e10],
+  ['Neutron Poke', '⚛️', 1e12], ['Singularity Flick', '🌑', 1e14], ['Omniverse Touch', '🌈', 1e16],
+].forEach(([name, icon, cost], i) => add({
+  id: `cpct${i}`, name, icon, cost, desc: 'Clicks gain +2% of /sec', apply: m => m.clickPct += 0.02,
+}));
+[['Lead Fingers', '🪨', 300, 1], ['Iron Fingers', '⛓️', 3000, 2], ['Titanium Fingers', '🔩', 30000, 5]]
+  .forEach(([name, icon, cost, n], i) => add({
+    id: `cadd${i}`, name, icon, cost, desc: `+${n} base per click`, apply: m => m.clickAdd += n,
+  }));
+
+// Critical hits
+[['Four-Leaf Nebula', '☘️', 5e4], ['Lucky Constellation', '✴️', 5e6], ['Fortune Pulsar', '🎰', 5e8]]
+  .forEach(([name, icon, cost], i) => add({
+    id: `crit${i + 3}`, name, icon, cost, desc: '+5% crit chance', apply: m => m.crit += 0.05,
+  }));
+[['Sharpened Starlight', '🗡️', 2.5e5], ['Gamma Burst', '☢️', 2.5e7], ['Cataclysm Core', '🌋', 2.5e9], ['Hypernova Heart', '❤️‍🔥', 2.5e11]]
+  .forEach(([name, icon, cost], i) => add({
+    id: `critx${i}`, name, icon, cost, desc: 'Crits deal +5× more', apply: m => m.critMult += 5,
+  }));
+
+// Global production
+[
+  ['Stardust Sieve', '🧂', 1e4, 1.1], ['Cosmic Conveyor', '🛤️', 1e5, 1.1], ['Gravity Well Pump', '⛲', 5e6, 1.25],
+  ['Wormhole Shortcuts', '🌀', 5e7, 1.25], ['Antimatter Catalyst', '⚗️', 5e8, 1.5], ['Tachyon Network', '📡', 5e9, 1.5],
+  ['String Theory Looms', '🧵', 5e10, 2], ['Dyson Swarm', '🌐', 5e11, 2], ['Vacuum Energy Tap', '🔋', 5e12, 2],
+  ['Universal Constant Tweak', '📐', 5e13, 3], ['Reality Compiler', '💻', 5e14, 3], ['The Final Equation', '🧮', 5e15, 5],
+].forEach(([name, icon, cost, mult], i) => add({
+  id: `glob${i}`, name, icon, cost, desc: `All generators ×${mult}`, apply: m => m.globalMult *= mult,
+}));
+
+// Synergies: one generator boosts another
+[
+  ['telescope', 'probe', 'Probe Spotters', 2e4], ['rocket', 'telescope', 'Launch Tracking', 2e5],
+  ['station', 'rocket', 'Docking Bays', 2e6], ['nebula', 'station', 'Nebula Refineries', 2e7],
+  ['blackhole', 'nebula', 'Accretion Feeds', 2e8], ['galaxy', 'blackhole', 'Galactic Cores', 2e9],
+  ['quasar', 'galaxy', 'Quasar Beacons', 2e10], ['multiverse', 'quasar', 'Parallel Forges', 2e11],
+  ['bigbang', 'multiverse', 'Echoes of Creation', 2e12],
+].forEach(([src, target, name, cost]) => add({
+  id: `syn_${src}`, name, icon: '🔗', cost,
+  desc: `${G[target].plural} +5% per ${G[src].name}`,
+  apply: m => m.syn.push({ src, target, pct: 0.05 }),
+  req: s => s.owned[src] >= 15 && s.owned[target] >= 15,
+}));
+
+// Achievements boost production
+[['Trophy Polish', '🏅', 1e5], ['Hall of Fame', '🏛️', 1e8], ['Legend of the Stars', '👑', 1e11]]
+  .forEach(([name, icon, cost], i) => add({
+    id: `ach${i}`, name, icon, cost, desc: '+2% production per achievement', apply: m => m.achPct += 0.02,
+  }));
+
+// Cheaper generators
+[['Bulk Discount', '🏷️', 3e4], ['Asteroid Mining', '⛏️', 3e6], ['Self-Replicating Parts', '🧬', 3e8], ['Matter Printer', '🖨️', 3e10]]
+  .forEach(([name, icon, cost], i) => add({
+    id: `cheap${i}`, name, icon, cost, desc: 'Generators cost 5% less', apply: m => m.costMult *= 0.95,
+  }));
+
+// Comets
+add(
+  { id: 'comet0', name: 'Comet Radar',       icon: '📡', cost: 2e4,  desc: 'Comets appear 20% more often', apply: m => m.cometFreq *= 0.8 },
+  { id: 'comet1', name: 'Comet Magnet',      icon: '🧲', cost: 2e6,  desc: 'Comets appear 20% more often', apply: m => m.cometFreq *= 0.8 },
+  { id: 'comet2', name: 'Comet Highway',     icon: '🛣️', cost: 2e8,  desc: 'Comets appear 20% more often', apply: m => m.cometFreq *= 0.8 },
+  { id: 'comet3', name: 'Slow Orbit',        icon: '🐢', cost: 5e4,  desc: 'Comets stay 4s longer',        apply: m => m.cometStay += 4 },
+  { id: 'comet4', name: 'Long Tail',         icon: '🎐', cost: 5e5,  desc: 'Comet boosts last 10s longer', apply: m => m.boostSecs += 10 },
+  { id: 'comet5', name: 'Endless Tail',      icon: '🎏', cost: 5e7,  desc: 'Comet boosts last 10s longer', apply: m => m.boostSecs += 10 },
+  { id: 'comet6', name: 'Brighter Comets',   icon: '🌟', cost: 1e7,  desc: 'Comet boosts +3× stronger',    apply: m => m.boostMult += 3 },
+  { id: 'comet7', name: 'Blazing Comets',    icon: '🎇', cost: 1e9,  desc: 'Comet boosts +5× stronger',    apply: m => m.boostMult += 5 },
+  { id: 'comet8', name: 'Golden Showers',    icon: '🪙', cost: 3e6,  desc: 'Comet showers give 2× more',   apply: m => m.showerMult *= 2 },
+  { id: 'comet9', name: 'Diamond Showers',   icon: '💎', cost: 3e9,  desc: 'Comet showers give 3× more',   apply: m => m.showerMult *= 3 },
+);
+
+// Offline earnings
+add(
+  { id: 'off0', name: 'Night Shift',       icon: '🌙', cost: 1e4, desc: 'Earn +15% more while away', apply: m => m.offlinePct += 0.15 },
+  { id: 'off1', name: 'Autopilot',         icon: '🤖', cost: 1e6, desc: 'Earn +15% more while away', apply: m => m.offlinePct += 0.15 },
+  { id: 'off2', name: 'Perpetual Motion',  icon: '🔄', cost: 1e8, desc: 'Earn +20% more while away', apply: m => m.offlinePct += 0.20 },
+  { id: 'off3', name: 'Long Hibernation',  icon: '🛌', cost: 5e5, desc: 'Offline cap +8 hours',      apply: m => m.offlineHours += 8 },
+  { id: 'off4', name: 'Cryosleep',         icon: '🧊', cost: 5e7, desc: 'Offline cap +24 hours',     apply: m => m.offlineHours += 24 },
+);
+
+UPGRADES.sort((a, b) => a.cost - b.cost);
+const UP = Object.fromEntries(UPGRADES.map(u => [u.id, u]));
+
+// ---------- Achievements ----------
 const ACHIEVEMENTS = [
-  { id: 'c1',    icon: '👆', name: 'First Spark',      test: s => s.clicks >= 1 },
-  { id: 'c100',  icon: '✋', name: '100 Clicks',        test: s => s.clicks >= 100 },
-  { id: 'c1000', icon: '🙌', name: '1,000 Clicks',      test: s => s.clicks >= 1000 },
-  { id: 't1k',   icon: '🌠', name: '1K Stardust',       test: s => s.total >= 1e3 },
-  { id: 't1m',   icon: '💫', name: '1M Stardust',       test: s => s.total >= 1e6 },
-  { id: 't1b',   icon: '🌞', name: '1B Stardust',       test: s => s.total >= 1e9 },
-  { id: 'r100',  icon: '⏱️', name: '100 per second',    test: s => rate() >= 100 },
-  { id: 'r10k',  icon: '🏎️', name: '10K per second',    test: s => rate() >= 1e4 },
-  { id: 'g50',   icon: '🏭', name: '50 generators',     test: s => Object.values(s.owned).reduce((a, b) => a + b, 0) >= 50 },
-  { id: 'gal',   icon: '🌀', name: 'Galactic',          test: s => s.owned.galaxy >= 1 },
-  { id: 'comet', icon: '☄️', name: 'Comet Catcher',     test: s => s.comets >= 1 },
-  { id: 'up',    icon: '🎓', name: 'Fully Upgraded',    test: s => s.upgrades.length === UPGRADES.length },
+  { id: 'c1',    icon: '👆', name: 'First Spark',       test: s => s.clicks >= 1 },
+  { id: 'c100',  icon: '✋', name: '100 Clicks',         test: s => s.clicks >= 100 },
+  { id: 'c1000', icon: '🙌', name: '1,000 Clicks',       test: s => s.clicks >= 1000 },
+  { id: 'c10k',  icon: '🦿', name: '10,000 Clicks',      test: s => s.clicks >= 10000 },
+  { id: 't1k',   icon: '🌠', name: '1K Stardust',        test: s => s.total >= 1e3 },
+  { id: 't1m',   icon: '💫', name: '1M Stardust',        test: s => s.total >= 1e6 },
+  { id: 't1b',   icon: '🌞', name: '1B Stardust',        test: s => s.total >= 1e9 },
+  { id: 't1t',   icon: '🌍', name: '1T Stardust',        test: s => s.total >= 1e12 },
+  { id: 't1qa',  icon: '🌌', name: '1Qa Stardust',       test: s => s.total >= 1e15 },
+  { id: 'r100',  icon: '⏱️', name: '100 per second',     test: s => rate() >= 100 },
+  { id: 'r10k',  icon: '🏎️', name: '10K per second',     test: s => rate() >= 1e4 },
+  { id: 'r1m',   icon: '🚄', name: '1M per second',      test: s => rate() >= 1e6 },
+  { id: 'r1b',   icon: '⚡', name: '1B per second',      test: s => rate() >= 1e9 },
+  { id: 'g50',   icon: '🏭', name: '50 generators',      test: s => ownedSum(s) >= 50 },
+  { id: 'g250',  icon: '🏙️', name: '250 generators',     test: s => ownedSum(s) >= 250 },
+  { id: 'g1000', icon: '🌆', name: '1,000 generators',   test: s => ownedSum(s) >= 1000 },
+  { id: 'gal',   icon: '🌀', name: 'Galactic',           test: s => s.owned.galaxy >= 1 },
+  { id: 'bang',  icon: '🎆', name: 'Let There Be Light', test: s => s.owned.bigbang >= 1 },
+  { id: 'comet', icon: '☄️', name: 'Comet Catcher',      test: s => s.comets >= 1 },
+  { id: 'com25', icon: '🌠', name: 'Comet Collector',    test: s => s.comets >= 25 },
+  { id: 'u10',   icon: '📘', name: '10 Upgrades',        test: s => s.upgrades.length >= 10 },
+  { id: 'u50',   icon: '📚', name: '50 Upgrades',        test: s => s.upgrades.length >= 50 },
+  { id: 'u100',  icon: '🏫', name: '100 Upgrades',       test: s => s.upgrades.length >= 100 },
+  { id: 'up',    icon: '🎓', name: 'Fully Upgraded',     test: s => s.upgrades.length >= UPGRADES.length },
 ];
 
+// ---------- State ----------
 function freshState() {
   return {
     stardust: 0, total: 0, clicks: 0, comets: 0,
     owned: Object.fromEntries(GENERATORS.map(g => [g.id, 0])),
     upgrades: [], achievements: [],
-    boostUntil: 0,
+    boostUntil: 0, boostMult: 7,
   };
 }
 
 let state = freshState();
-let mods; // derived from upgrades
+let mods;     // effects of purchased upgrades
+let owned;    // Set of purchased upgrade ids
 
 function computeMods() {
   mods = {
-    clickAdd: 1, clickMult: 1, clickPct: 0, crit: 0, globalMult: 1,
-    genMult: Object.fromEntries(GENERATORS.map(g => [g.id, 1])),
+    clickAdd: 1, clickMult: 1, clickPct: 0, crit: 0, critMult: 10, globalMult: 1,
+    genMult: Object.fromEntries(GENERATORS.map(g => [g.id, 1])), syn: [], achPct: 0, costMult: 1,
+    cometFreq: 1, cometStay: 0, boostSecs: 20, boostMult: 7, showerMult: 1,
+    offlinePct: 0.5, offlineHours: 8,
   };
-  for (const id of state.upgrades) UPGRADES.find(u => u.id === id)?.apply(mods);
+  state.upgrades = state.upgrades.filter(id => UP[id]);
+  owned = new Set(state.upgrades);
+  for (const id of state.upgrades) UP[id].apply(mods);
 }
+computeMods();
 
 const boosted = () => Date.now() < state.boostUntil;
-const genCost = g => Math.ceil(g.base * Math.pow(1.15, state.owned[g.id]));
-const genRate = g => g.rate * mods.genMult[g.id] * mods.globalMult;
-function rate() {
-  let r = GENERATORS.reduce((sum, g) => sum + genRate(g) * state.owned[g.id], 0);
-  return boosted() ? r * 7 : r;
+const genCost = g => Math.ceil(g.base * Math.pow(1.15, state.owned[g.id]) * mods.costMult);
+function genRate(g) {
+  let synBonus = 1;
+  for (const s of mods.syn) if (s.target === g.id) synBonus += s.pct * state.owned[s.src];
+  const achBonus = 1 + mods.achPct * state.achievements.length;
+  return g.rate * mods.genMult[g.id] * mods.globalMult * synBonus * achBonus;
 }
-const clickValue = () => (mods.clickAdd * mods.clickMult + rate() * mods.clickPct) * (boosted() ? 7 : 1);
+function rate() {
+  const r = GENERATORS.reduce((sum, g) => sum + genRate(g) * state.owned[g.id], 0);
+  return boosted() ? r * state.boostMult : r;
+}
+const clickValue = () => (mods.clickAdd * mods.clickMult + rate() * mods.clickPct) * (boosted() ? state.boostMult : 1);
 
 function fmt(n) {
   if (n < 1000) return n < 10 && n % 1 ? n.toFixed(1) : Math.floor(n).toLocaleString();
-  const units = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc'];
-  const i = Math.min(Math.floor(Math.log10(n) / 3), units.length - 1);
+  const units = ['', 'K', 'M', 'B', 'T', 'Qa', 'Qi', 'Sx', 'Sp', 'Oc', 'No', 'Dc'];
+  const i = Math.floor(Math.log10(n) / 3);
+  if (i >= units.length) return n.toExponential(2);
   return (n / Math.pow(1000, i)).toFixed(2) + units[i];
 }
 
 function gain(n) { state.stardust += n; state.total += n; }
 
 // ---------- Clicking ----------
-const starWrap = document.getElementById('starWrap');
-document.getElementById('star').addEventListener('pointerdown', e => {
+const $ = id => document.getElementById(id);
+const starWrap = $('starWrap');
+$('star').addEventListener('pointerdown', e => {
   e.preventDefault();
   let v = clickValue();
   const crit = Math.random() < mods.crit;
-  if (crit) v *= 10;
+  if (crit) v *= mods.critMult;
   gain(v);
   state.clicks++;
   const rect = starWrap.getBoundingClientRect();
@@ -276,8 +445,9 @@ function spawnFloater(x, y, text, crit) {
 }
 
 // ---------- Shop ----------
-const genEl = document.getElementById('generators');
-const upEl = document.getElementById('upgrades');
+const genEl = $('generators');
+const upEl = $('upgrades');
+const UP_SHOWN = 8;
 
 for (const g of GENERATORS) {
   const b = document.createElement('button');
@@ -293,26 +463,38 @@ for (const g of GENERATORS) {
   genEl.appendChild(b);
 }
 
+function buyUpgrade(u, quiet) {
+  if (owned.has(u.id) || state.stardust < u.cost || (u.req && !u.req(state))) return false;
+  state.stardust -= u.cost;
+  state.upgrades.push(u.id);
+  computeMods();
+  if (!quiet) toast(`${u.icon} ${u.name} purchased!`);
+  return true;
+}
+
 for (const u of UPGRADES) {
   const b = document.createElement('button');
   b.className = 'item';
   b.innerHTML = `<span class="icon">${u.icon}</span>
     <span class="info"><div class="name">${u.name}</div><div class="desc">${u.desc}</div></span>
     <span class="cost">${fmt(u.cost)}</span>`;
-  b.onclick = () => {
-    if (state.stardust >= u.cost && !state.upgrades.includes(u.id)) {
-      state.stardust -= u.cost;
-      state.upgrades.push(u.id);
-      computeMods();
-      toast(`${u.icon} ${u.name} purchased!`);
-      render();
-    }
-  };
+  b.onclick = () => { buyUpgrade(u); render(); };
+  b.style.display = 'none';
   u.el = b;
   upEl.appendChild(b);
 }
+const upEmpty = document.createElement('div');
+upEmpty.className = 'empty';
+upEl.appendChild(upEmpty);
 
-const achEl = document.getElementById('achievements');
+$('buyAllBtn').onclick = () => {
+  let n = 0;
+  for (const u of UPGRADES) if (buyUpgrade(u, true)) n++;
+  if (n) toast(`🛒 Bought ${n} upgrade${n > 1 ? 's' : ''}`);
+  render();
+};
+
+const achEl = $('achievements');
 for (const a of ACHIEVEMENTS) {
   const d = document.createElement('div');
   d.className = 'ach';
@@ -323,34 +505,39 @@ for (const a of ACHIEVEMENTS) {
 }
 
 // ---------- Rendering ----------
-const $ = id => document.getElementById(id);
 function render() {
   $('count').textContent = fmt(state.stardust);
-  $('rate').textContent = fmt(rate()) + (boosted() ? ' (☄️ 7× boost!)' : '');
+  $('rate').textContent = fmt(rate()) + (boosted() ? ` (☄️ ${state.boostMult}× boost!)` : '');
   $('perClick').textContent = fmt(clickValue());
-  $('crit').textContent = Math.round(mods.crit * 100) + '%';
+  $('crit').textContent = `${Math.round(Math.min(mods.crit, 1) * 100)}% (${mods.critMult}×)`;
   $('clicks').textContent = state.clicks.toLocaleString();
   $('total').textContent = fmt(state.total);
   document.title = fmt(state.stardust) + ' stardust · Stardust Clicker';
 
   GENERATORS.forEach((g, i) => {
-    const prevOwned = i === 0 || state.owned[GENERATORS[i - 1].id] > 0 || state.owned[g.id] > 0;
-    g.el.style.display = prevOwned ? '' : 'none';
+    const show = i === 0 || state.owned[GENERATORS[i - 1].id] > 0 || state.owned[g.id] > 0;
+    g.el.style.display = show ? '' : 'none';
     g.el.querySelector('.desc').textContent = `${fmt(genRate(g))}/sec each`;
     g.el.querySelector('.cost').textContent = fmt(genCost(g));
     g.el.querySelector('.owned').textContent = state.owned[g.id];
     g.el.disabled = state.stardust < genCost(g);
   });
 
-  let shown = 0;
+  let shown = 0, affordable = false;
   for (const u of UPGRADES) {
-    const have = state.upgrades.includes(u.id);
-    const unlocked = !u.req || u.req(state);
-    const visible = !have && unlocked && shown < 5;
+    const visible = shown < UP_SHOWN && !owned.has(u.id) && (!u.req || u.req(state));
+    if (visible) {
+      shown++;
+      u.el.disabled = state.stardust < u.cost;
+      if (!u.el.disabled) affordable = true;
+    }
     u.el.style.display = visible ? '' : 'none';
-    if (visible) shown++;
-    u.el.disabled = state.stardust < u.cost;
   }
+  upEmpty.textContent = shown ? '' : (owned.size === UPGRADES.length
+    ? 'You bought every upgrade! 🎓' : 'Buy more generators to unlock new upgrades.');
+  upEmpty.style.display = shown ? 'none' : '';
+  $('buyAllBtn').disabled = !affordable;
+  $('upCount').textContent = `${owned.size}/${UPGRADES.length}`;
 
   for (const a of ACHIEVEMENTS) a.el.classList.toggle('got', state.achievements.includes(a.id));
   $('achCount').textContent = `${state.achievements.length}/${ACHIEVEMENTS.length}`;
@@ -376,27 +563,30 @@ function toast(msg) {
 
 // ---------- Comets (random bonus) ----------
 const comet = $('comet');
+let cometHide;
 function spawnComet() {
   comet.style.left = (10 + Math.random() * 75) + 'vw';
   comet.style.top = (10 + Math.random() * 70) + 'vh';
   comet.style.display = 'block';
-  setTimeout(() => { comet.style.display = 'none'; }, 8000);
+  clearTimeout(cometHide);
+  cometHide = setTimeout(() => { comet.style.display = 'none'; }, (8 + mods.cometStay) * 1000);
 }
 comet.addEventListener('pointerdown', () => {
   comet.style.display = 'none';
   state.comets++;
   if (Math.random() < 0.5) {
-    state.boostUntil = Date.now() + 20000;
-    toast('☄️ Comet boost! 7× production for 20 seconds');
+    state.boostMult = mods.boostMult;
+    state.boostUntil = Date.now() + mods.boostSecs * 1000;
+    toast(`☄️ Comet boost! ${mods.boostMult}× production for ${mods.boostSecs} seconds`);
   } else {
-    const bonus = Math.max(50, rate() * 60, state.stardust * 0.1);
+    const bonus = Math.max(50, rate() * 60, state.stardust * 0.1) * mods.showerMult;
     gain(bonus);
     toast(`☄️ Comet shower! +${fmt(bonus)} stardust`);
   }
   render();
 });
 (function scheduleComet() {
-  setTimeout(() => { spawnComet(); scheduleComet(); }, 45000 + Math.random() * 75000);
+  setTimeout(() => { spawnComet(); scheduleComet(); }, (45000 + Math.random() * 75000) * mods.cometFreq);
 })();
 
 // ---------- Save / load ----------
@@ -414,9 +604,9 @@ function load() {
     const data = JSON.parse(raw);
     state = { ...freshState(), ...data, owned: { ...freshState().owned, ...data.owned } };
     computeMods();
-    // Offline progress: half rate, capped at 8 hours
-    const away = Math.min((Date.now() - (data.savedAt || Date.now())) / 1000, 8 * 3600);
-    const earned = rate() * away * 0.5;
+    const away = Math.min((Date.now() - (data.savedAt || Date.now())) / 1000, mods.offlineHours * 3600);
+    const base = GENERATORS.reduce((sum, g) => sum + genRate(g) * state.owned[g.id], 0);
+    const earned = base * away * mods.offlinePct;
     if (earned > 1) {
       gain(earned);
       setTimeout(() => toast(`🌙 While you were away: +${fmt(earned)} stardust`), 300);
@@ -433,17 +623,31 @@ $('resetBtn').onclick = () => {
     render();
   }
 };
+$('dlBtn').onclick = () => {
+  save(true);
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([PAGE_SOURCE], { type: 'text/html' }));
+  a.download = 'stardust-clicker.html';
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  toast('⬇ Open the downloaded file in your browser to play offline');
+};
 window.addEventListener('beforeunload', () => save(true));
 
+// Installable app with offline support when served from a website
+if ('serviceWorker' in navigator && location.protocol === 'https:') {
+  navigator.serviceWorker.register('sw.js').catch(() => {});
+}
+
 // ---------- Main loop ----------
-computeMods();
 load();
 render();
 
 let last = Date.now();
 setInterval(() => {
   const now = Date.now();
-  gain(rate() * (now - last) / 1000); // uses wall-clock time, so background tabs keep earning
+  gain(rate() * (now - last) / 1000); // wall-clock time, so background tabs keep earning
   last = now;
   render();
 }, 100);
