@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Fourth Rank</title>
+<meta name="claude:search" content="A playable four-dimensional chess game rendered in 3D. Nine chessboards float like observatory tables over a dark star field, and pieces slide and jump between them. Play a friend on one device or a computer with three difficulty levels, learn with three puzzles, ask for hints, undo, and replay moves. Also known as 4D chess, hyperspace chess or multi-board chess variant.">
+<meta name="theme-color" content="#05070f">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='5' fill='%230c1222'/%3E%3Cg fill='%23d9b26a'%3E%3Cpath d='M4 4h4v4H4zM10 4h4v4h-4zM16 4h4v4h-4zM4 10h4v4H4zM16 10h4v4h-4zM4 16h4v4H4zM10 16h4v4h-4zM16 16h4v4h-4z' opacity='.45'/%3E%3Cpath d='M10 10h4v4h-4z'/%3E%3C/g%3E%3C/svg%3E">
+</head>
+<body>
+<div id="app">
+  <header>
+    <h1>Fourth Rank</h1>
+    <nav aria-label="Main">
+      <button type="button" data-do="new">New game</button>
+      <button type="button" data-do="learn">Learn</button>
+      <button type="button" data-do="matches">Matches</button>
+      <button type="button" data-do="rules">Rules</button>
+      <button type="button" data-do="settings">Settings</button>
+    </nav>
+  </header>
+
+  <main id="stage">
+    <canvas id="field" tabindex="0" role="application" aria-label="Nine chessboards. Arrow keys move the cursor, Shift with arrow keys changes board, Enter selects or moves."></canvas>
+    <div id="tags"></div>
+    <div id="viewbar">
+      <button type="button" data-do="overview" id="overview" class="primary" hidden>All boards</button>
+      <button type="button" data-do="reset">Reset camera</button>
+      <button type="button" data-do="flip" id="flip">Turn tables</button>
+    </div>
+    <div id="mini" hidden aria-label="All nine boards"></div>
+    <div id="readout" aria-hidden="true"></div>
+    <div id="toast" role="status"></div>
+    <div id="live" class="sr" aria-live="polite"></div>
+    <div id="tip" hidden></div>
+    <p id="failure" hidden></p>
+  </main>
+
+  <aside id="panel" aria-label="Game">
+    <div id="status" role="status"></div>
+    <section id="note" hidden></section>
+    <div id="actions">
+      <button type="button" data-do="undo" id="undo">Undo</button>
+      <button type="button" data-do="hint" id="hint">Hint</button>
+      <button type="button" data-do="attack" id="attack" aria-pressed="false">Show attack</button>
+      <button type="button" data-do="moves" id="moves" aria-expanded="false">Moves</button>
+    </div>
+    <div id="record">
+      <div id="captured"></div>
+      <h2>Moves</h2>
+      <ol id="history" tabindex="0" aria-label="Move history"></ol>
+      <div id="replay" role="group" aria-label="Replay">
+        <button type="button" data-do="first" aria-label="First position"><svg viewBox="0 0 24 24"><path d="M6 5v14M19 5 9 12l10 7z"/></svg></button>
+        <button type="button" data-do="back" aria-label="Previous move"><svg viewBox="0 0 24 24"><path d="M16 5 7 12l9 7z"/></svg></button>
+        <button type="button" data-do="play" id="play" aria-label="Play moves"><svg viewBox="0 0 24 24"><path d="M8 5l11 7-11 7z"/></svg></button>
+        <button type="button" data-do="forward" aria-label="Next move"><svg viewBox="0 0 24 24"><path d="M8 5l9 7-9 7z"/></svg></button>
+        <button type="button" data-do="last" aria-label="Latest position"><svg viewBox="0 0 24 24"><path d="M18 5v14M5 5l10 7-10 7z"/></svg></button>
+      </div>
+      <div id="ending">
+        <button type="button" data-do="resign" id="resign">Resign</button>
+        <button type="button" data-do="draw" id="draw">Agree to a draw</button>
+      </div>
+    </div>
+  </aside>
+</div>
+
+<dialog id="dlg-new" aria-labelledby="new-title">
+  <form method="dialog">
+    <h2 id="new-title">New game</h2>
+    <fieldset>
+      <legend>Opponent</legend>
+      <label class="pick"><input type="radio" name="mode" value="computer" checked><span>Computer</span></label>
+      <label class="pick"><input type="radio" name="mode" value="local"><span>Friend on this device</span></label>
+    </fieldset>
+    <div id="cpu-options">
+      <fieldset id="levels"><legend>Difficulty</legend></fieldset>
+      <fieldset>
+        <legend>Your pieces</legend>
+        <label class="pick"><input type="radio" name="color" value="0" checked><span>White, moves first</span></label>
+        <label class="pick"><input type="radio" name="color" value="1"><span>Black</span></label>
+      </fieldset>
+    </div>
+    <label class="switch"><input type="checkbox" name="practice" checked><span><b>Practice game</b> Undo and hints are available.</span></label>
+    <menu><button value="cancel" formnovalidate>Cancel</button><button value="start" class="primary">Start game</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-rules" aria-labelledby="rules-title">
+  <form method="dialog">
+    <h2 id="rules-title">Rules</h2>
+    <div class="prose">
+      <p>Nine boards form one field of 576 squares with four coordinates. File and rank work as usual. <b>Z</b> grows to the right across boards and <b>W</b> grows downward, so <b>e4 [Z2 W2]</b> is e4 on the center board. All pieces start there. White moves first, and a move to another board uses your whole turn.</p>
+      <h3>How pieces move</h3>
+      <dl>
+        <dt>Rook</dt><dd>Any distance along exactly one axis: file, rank, Z or W.</dd>
+        <dt>Bishop</dt><dd>The same distance along exactly two axes.</dd>
+        <dt>Queen</dt><dd>The same distance along one, two, three or all four axes.</dd>
+        <dt>King</dt><dd>One step along any combination of axes, onto a safe square.</dd>
+        <dt>Knight</dt><dd>Two steps along one axis and one along another. It jumps over everything.</dd>
+        <dt>Pawn</dt><dd>One rank forward onto an empty square, or two on its first move. It captures one rank forward and one step along exactly one of file, Z or W, so a capture can carry it to another board.</dd>
+      </dl>
+      <p>Rooks, bishops and queens must pass through every square on their way, including squares on boards in between. Nothing wraps around an edge. Pawns promote on the far rank of any board to a queen, rook, bishop or knight.</p>
+      <h3>How a game ends</h3>
+      <p>Checkmate wins on any board. The game is drawn by stalemate, when only the two kings remain, or automatically when the same position occurs three times with the same player to move and the same pawn double steps available.</p>
+      <h3>What is left out</h3>
+      <p><b>Castling</b> is omitted. It exists to tuck the king behind a wall of pawns, but here attacks arrive from eight other boards, so there is no wall to hide behind.</p>
+      <p><b>En passant</b> is omitted. Pawns can already capture in six directions, and a capture onto an empty square would be hard to see across boards.</p>
+      <h3>A tip on values</h3>
+      <p>Six pairs of axes give bishops more lines than rooks have. On an open field a bishop averages 24 moves, a knight 20, a rook 18 and a queen 67.</p>
+    </div>
+    <menu><button class="primary">Close</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-settings" aria-labelledby="settings-title">
+  <form method="dialog">
+    <h2 id="settings-title">Settings</h2>
+    <label class="field" for="contrast"><span>Contrast</span><input type="range" id="contrast" min="0" max="100" step="5"></label>
+    <p class="fine">Past the middle, every piece also gets an outline.</p>
+    <label class="field" for="motion"><span>Motion</span>
+      <select id="motion"><option value="auto">Follow this device</option><option value="reduce">Reduced</option><option value="full">Full</option></select>
+    </label>
+    <h3>Keyboard</h3>
+    <dl class="keys">
+      <dt>Arrow keys</dt><dd>Move the cursor on a board</dd>
+      <dt>Shift + arrows</dt><dd>Move the cursor to the next board</dd>
+      <dt>Enter or Space</dt><dd>Select a piece, then make the move</dd>
+      <dt>N</dt><dd>Jump to the next legal destination, or the next piece that can move</dd>
+      <dt>1 to 9</dt><dd>Enlarge a board, counting from Z1 W1</dd>
+      <dt>O</dt><dd>Show all boards</dd>
+      <dt>R</dt><dd>Reset the camera</dd>
+      <dt>A, H, U</dt><dd>Show attack, hint, undo</dd>
+      <dt>Comma, period</dt><dd>Step back and forward through the moves</dd>
+      <dt>Escape</dt><dd>Clear the selection, then return to all boards</dd>
+    </dl>
+    <menu><button class="primary">Done</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-matches" aria-labelledby="matches-title">
+  <form method="dialog">
+    <h2 id="matches-title">Saved matches</h2>
+    <p class="fine">Matches are kept in this browser. The newest 20 are saved.</p>
+    <ul id="match-list"></ul>
+    <menu><button class="primary">Close</button></menu>
+  </form>
+</dialog>
+
+<dialog id="dlg-promote" aria-labelledby="promote-title">
+  <form method="dialog">
+    <h2 id="promote-title">Promote your pawn</h2>
+    <div class="row">
+      <button value="5">Queen</button><button value="4">Rook</button><button value="3">Bishop</button><button value="2">Knight</button>
+    </div>
+    <menu><button value="0">Cancel move</button></menu>
+  </form>
+</dialog>
+
+<script type="module" src="/src/main.ts"></script>
+</body>
+</html>
